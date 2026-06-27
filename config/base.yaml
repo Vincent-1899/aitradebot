@@ -1,0 +1,216 @@
+# =============================================================================
+# base.yaml — Shared configuration defaults for the intraday trading bot.
+#
+# Environment-specific overrides are in paper.yaml, live.yaml, backtest.yaml.
+# Secrets (API keys, passwords) must NEVER appear here; inject them via
+# environment variables referenced in the relevant override files.
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Engine
+# ---------------------------------------------------------------------------
+engine:
+  mode: paper                         # paper | live | backtest
+  timezone: UTC                       # All internal timestamps are UTC; do not change.
+  log_level: INFO                     # DEBUG | INFO | WARNING | ERROR
+  log_format: json                    # json | console  (console for local dev readability)
+
+# ---------------------------------------------------------------------------
+# Universe
+# ---------------------------------------------------------------------------
+universe:
+  file: data/reference/universe.csv  # Tradeable symbol list
+  asset_classes:
+    - equity
+    - crypto
+  max_symbols: 50                     # Upper bound; prevents accidental over-subscription
+
+# ---------------------------------------------------------------------------
+# Data ingestion
+# ---------------------------------------------------------------------------
+data:
+  market:
+    provider: alpaca                  # alpaca | ibkr | binance
+    reconnect_max_attempts: 10
+    reconnect_backoff_base_seconds: 1.0
+    reconnect_backoff_max_seconds: 60.0
+  news:
+    providers:
+      - polygon
+      - benzinga
+    max_article_age_seconds: 300      # Articles older than this are discarded on arrival
+    dedup_window_seconds: 60          # Headline hash dedup window
+
+# ---------------------------------------------------------------------------
+# Bar aggregation
+# ---------------------------------------------------------------------------
+bars:
+  resolutions:                        # All active bar resolutions (match Resolution enum values)
+    - 1M
+    - 5M
+    - 15M
+  primary_resolution: 1M             # Resolution used by strategies by default
+  gap_fill_policy: forward_fill      # forward_fill | zero_volume | drop
+
+# ---------------------------------------------------------------------------
+# Feature engine
+# ---------------------------------------------------------------------------
+features:
+  store:
+    max_bars_per_symbol: 500          # Ring buffer depth per (symbol, resolution)
+  technical:
+    ema_periods: [9, 21, 50]
+    rsi_period: 14
+    atr_period: 14
+    bollinger_period: 20
+    bollinger_std_dev: 2.0
+    vwap_reset: session               # session | daily | rolling
+  warmup_bars: 50                     # Minimum bars required before features are published
+  normalizer:
+    zscore_window: 252                # Rolling window for z-score normalization
+
+# ---------------------------------------------------------------------------
+# Regime detection
+# ---------------------------------------------------------------------------
+regime:
+  # Artifact lives in models/regime/ — not inside models/xgboost/
+  model_path: models/regime/hmm_v1.pkl
+  n_states: 5
+  features:
+    - realized_vol_30m
+    - realized_vol_1d
+    - adx_14
+    - trend_strength
+  retrain_frequency: daily            # daily | weekly | never (static)
+  market_wide_symbol: SPY             # Symbol used to derive market-wide regime
+
+# ---------------------------------------------------------------------------
+# Sentiment
+# ---------------------------------------------------------------------------
+sentiment:
+  model_name: ProsusAI/finbert        # HuggingFace model id
+  device: cpu                         # cpu | cuda | mps
+  batch_size: 8
+  confidence_threshold: 0.65          # Articles below this are dropped
+  score_decay_half_life_minutes: 30   # Time-decay half-life for rolling score
+  veto:
+    enabled: true
+    conflict_threshold: 0.4           # |score| > this in opposing direction blocks trade
+
+# ---------------------------------------------------------------------------
+# ML signal models
+# ---------------------------------------------------------------------------
+signals:
+  registry_path: models/registry.json
+  default_version: latest
+  ensemble:
+    xgboost_weight: 0.6
+    lstm_weight: 0.4
+    min_confidence_to_signal: 0.55    # Ensemble output below this → FLAT
+  regime_weight_overrides:
+    TRENDING_BULL:
+      lstm_weight: 0.55
+      xgboost_weight: 0.45
+    TRENDING_BEAR:
+      lstm_weight: 0.55
+      xgboost_weight: 0.45
+    MEAN_REVERTING:
+      xgboost_weight: 0.70
+      lstm_weight: 0.30
+
+# ---------------------------------------------------------------------------
+# Strategies
+# ---------------------------------------------------------------------------
+strategies:
+  active:
+    - momentum
+    - mean_reversion
+  config_dir: config/strategies
+
+# ---------------------------------------------------------------------------
+# Risk management
+# ---------------------------------------------------------------------------
+risk:
+  session:
+    flat_before_close_minutes: 15     # Liquidate all positions this many minutes before close
+    allow_after_hours: false
+  position:
+    max_notional_per_symbol_usd: 50000
+    max_total_notional_usd: 200000
+    max_symbols_concurrent: 5
+  drawdown:
+    daily_loss_limit_fraction: 0.015  # 1.5% of session starting equity halts all entries
+    trailing_peak_reset: session       # session | never
+  sizing:
+    method: fixed_fractional          # fixed_fractional | kelly
+    risk_per_trade_fraction: 0.01     # 1% of equity per trade (fixed fractional)
+    kelly_fraction: 0.25              # Fractional Kelly multiplier
+    min_qty: 1
+    max_qty: 500
+
+# ---------------------------------------------------------------------------
+# Execution
+# ---------------------------------------------------------------------------
+execution:
+  broker: paper                       # paper | alpaca | ibkr
+  slippage:
+    model: proportional               # proportional | fixed_bps | zero
+    proportional_bps: 2.0            # Basis points of order value
+    adv_participation_cap: 0.05       # Max 5% of ADV per order
+  paper:
+    fill_at: open                     # open | mid | close  (next bar price used)
+    commission_per_share_usd: 0.005
+    min_commission_usd: 1.0
+
+# ---------------------------------------------------------------------------
+# Event bus
+# ---------------------------------------------------------------------------
+event_bus:
+  default_queue_size: 1024            # Per-subscriber queue depth before drops
+
+# ---------------------------------------------------------------------------
+# Persistence
+# ---------------------------------------------------------------------------
+persistence:
+  backend: sqlite                     # sqlite | timescaledb
+  sqlite:
+    path: data/journal.db
+  timescaledb:
+    host: localhost
+    port: 5432
+    database: intraday_bot
+    user: bot
+    # password: injected via environment variable TIMESCALEDB_PASSWORD
+
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
+reporting:
+  dashboard:
+    enabled: true
+    host: 0.0.0.0
+    port: 8000
+  alerts:
+    enabled: false                    # Enabled in paper.yaml / live.yaml
+    channels:
+      - telegram
+    telegram:
+      # bot_token: injected via TELEGRAM_BOT_TOKEN env var
+      # chat_id:   injected via TELEGRAM_CHAT_ID env var
+
+# ---------------------------------------------------------------------------
+# Paths
+# ---------------------------------------------------------------------------
+paths:
+  data_raw_bars: data/raw/bars
+  data_raw_news: data/raw/news
+  data_processed_features: data/processed/features
+  data_processed_sentiment: data/processed/sentiment
+  models: models
+  # Regime model directory — separate from xgboost and lstm artifacts
+  models_regime: models/regime
+  reports_daily: reports/daily
+  reports_backtest: reports/backtest
+  logs_engine: logs/engine
+  logs_execution: logs/execution
+  logs_errors: logs/errors

@@ -1,0 +1,4 @@
+[console_scripts]
+run-backtest = scripts.run_backtest:main
+run-live = scripts.run_live:main
+run-paper = scripts.run_paper:main

@@ -1,0 +1,55 @@
+Metadata-Version: 2.4
+Name: intraday-bot
+Version: 0.1.0
+Summary: Production-grade AI-powered intraday algorithmic trading bot.
+License: Proprietary
+Requires-Python: >=3.11
+Description-Content-Type: text/markdown
+Requires-Dist: pydantic<3,>=2.7
+Requires-Dist: pydantic-settings<3,>=2.3
+Requires-Dist: aiohttp<4,>=3.9
+Requires-Dist: websockets<13,>=12
+Requires-Dist: pandas<3,>=2.2
+Requires-Dist: numpy<2,>=1.26
+Requires-Dist: pyarrow<17,>=16
+Requires-Dist: scikit-learn<2,>=1.5
+Requires-Dist: xgboost<3,>=2.0
+Requires-Dist: lightgbm<5,>=4.3
+Requires-Dist: tensorflow<3,>=2.16
+Requires-Dist: transformers<5,>=4.41
+Requires-Dist: torch<3,>=2.3
+Requires-Dist: hmmlearn<1,>=0.3
+Requires-Dist: alpaca-py<1,>=0.20
+Requires-Dist: ib-async<2,>=1.0
+Requires-Dist: fastapi<1,>=0.111
+Requires-Dist: uvicorn[standard]<1,>=0.30
+Requires-Dist: sqlalchemy<3,>=2.0
+Requires-Dist: aiosqlite<1,>=0.20
+Requires-Dist: asyncpg<1,>=0.29
+Requires-Dist: structlog<25,>=24.1
+Requires-Dist: pyyaml<7,>=6
+Requires-Dist: python-telegram-bot<22,>=21
+Provides-Extra: dev
+Requires-Dist: pytest<9,>=8; extra == "dev"
+Requires-Dist: pytest-asyncio<1,>=0.23; extra == "dev"
+Requires-Dist: pytest-cov<6,>=5; extra == "dev"
+Requires-Dist: hypothesis<7,>=6.100; extra == "dev"
+Requires-Dist: mypy<2,>=1.10; extra == "dev"
+Requires-Dist: types-PyYAML; extra == "dev"
+Requires-Dist: pandas-stubs<3,>=2.2; extra == "dev"
+Requires-Dist: ruff<1,>=0.4; extra == "dev"
+Requires-Dist: jupyter<2,>=1.0; extra == "dev"
+Requires-Dist: ipykernel<7,>=6; extra == "dev"
+Requires-Dist: matplotlib<4,>=3.8; extra == "dev"
+Requires-Dist: plotly<6,>=5.22; extra == "dev"
+Requires-Dist: yfinance<1,>=0.2; extra == "dev"
+
+# intraday_bot_project
+
+Diese Struktur ist vorbereitet, damit du den von Claude erzeugten Code direkt in die passenden Dateien einfügen kannst.
+
+Wichtig:
+- Python-Code gehört in `src/intraday_bot/...`
+- Konfigurationen gehören in `config/...`
+- Startskripte gehören in `scripts/...`
+- Tests gehören in `tests/...`
