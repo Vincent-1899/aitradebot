@@ -82,26 +82,25 @@ class DrawdownBreakerEvent:
 class DrawdownBreaker:
     """
     Intraday P&L monitor that halts new entries on threshold breach.
-
-    Args:
-        event_bus:                 Shared ``EventBus``.
-        max_daily_loss:            Absolute session loss at which entries halt.
-        max_drawdown_from_peak:    Drawdown from intraday P&L peak at which
-                                   entries halt.
-        max_consecutive_losses:    Number of consecutive losing trades before
-                                   entries halt.  ``None`` disables this check.
     """
 
     def __init__(
         self,
         event_bus: EventBus,
-        max_daily_loss: float = _DEFAULT_MAX_DAILY_LOSS,
-        max_drawdown_from_peak: float = _DEFAULT_MAX_DRAWDOWN_FROM_PEAK,
+        max_daily_loss_pct: float = 0.015,
+        initial_equity: float = 100_000.0,
+        max_drawdown_from_peak: Optional[float] = None,
         max_consecutive_losses: Optional[int] = _DEFAULT_MAX_CONSECUTIVE_LOSSES,
     ) -> None:
         self._bus = event_bus
-        self._max_daily_loss = abs(max_daily_loss)
-        self._max_drawdown_from_peak = abs(max_drawdown_from_peak)
+        self._initial_equity = max(0.0, float(initial_equity))
+        self._max_daily_loss_pct = max(0.0, float(max_daily_loss_pct))
+        self._max_daily_loss = self._initial_equity * self._max_daily_loss_pct
+        self._max_drawdown_from_peak = (
+            self._max_daily_loss
+            if max_drawdown_from_peak is None
+            else abs(max_drawdown_from_peak)
+        )
         self._max_consecutive_losses = max_consecutive_losses
         self._lock = threading.Lock()
         self._session_realized_pnl: float = 0.0
@@ -112,11 +111,47 @@ class DrawdownBreaker:
         self._halt_reason: str = ""
         logger.info(
             "drawdown_breaker_created",
-            max_daily_loss=max_daily_loss,
-            max_drawdown_from_peak=max_drawdown_from_peak,
+            max_daily_loss_pct=self._max_daily_loss_pct,
+            initial_equity=self._initial_equity,
+            max_daily_loss=self._max_daily_loss,
+            max_drawdown_from_peak=self._max_drawdown_from_peak,
             max_consecutive_losses=max_consecutive_losses,
         )
 
+    def on_fill(self, fill) -> None:
+        intent = getattr(fill, "intent", None)
+        if getattr(intent, "name", None) != "EXIT":
+            return
+
+        realized_pnl = getattr(fill, "realised_pnl", None)
+        if realized_pnl is None:
+            realized_pnl = getattr(fill, "realized_pnl", 0.0)
+
+        self.record_trade_pnl(float(realized_pnl))
+
+    def is_halted(self) -> bool:
+        """Return whether new entries are currently halted."""
+        with self._lock:
+            return self._halted
+
+    def halt_status(self) -> tuple[bool, str]:
+        """Return halted flag plus textual reason."""
+        with self._lock:
+            return self._halted, self._halt_reason
+
+    def reset(self) -> None:
+        self.reset_for_new_session()
+
+    def reset_for_new_session(self) -> None:
+        """Reset all intraday state for a new session."""
+        with self._lock:
+            self._session_realized_pnl = 0.0
+            self._session_peak_pnl = 0.0
+            self._current_unrealized_pnl = 0.0
+            self._consecutive_losses = 0
+            self._halted = False
+            self._halt_reason = ""
+        logger.info("drawdown_breaker_reset_for_new_session")
     # ------------------------------------------------------------------
     # Update interface (called by execution layer)
     # ------------------------------------------------------------------
@@ -167,15 +202,7 @@ class DrawdownBreaker:
     # Query interface (called by PreTradeGate)
     # ------------------------------------------------------------------
 
-    def is_halted(self) -> tuple[bool, str]:
-        """
-        Return ``(halted, reason)``.
-
-        The pre-trade gate calls this to block new ENTER orders when halted.
-        ``reason`` is empty string when not halted.
-        """
-        with self._lock:
-            return self._halted, self._halt_reason
+    
 
     # ------------------------------------------------------------------
     # Maintenance

@@ -48,6 +48,7 @@ Usage
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
@@ -298,7 +299,10 @@ class SessionGuard:
 
     def _publish_flat_event(self, session_date: str) -> None:
         """Publish ``SessionFlatEvent`` to the event bus."""
-        event = SessionFlatEvent(session_date=session_date)
+        event = SessionFlatEvent(
+            session_date=session_date,
+            timestamp=time.time(),
+        )
         try:
             self._bus.publish(Topic.SESSION_FLAT, event)
             logger.info(
@@ -306,4 +310,4 @@ class SessionGuard:
                 session_date=session_date,
             )
         except Exception:
-            logger.exception("session_guard_flat_event_publish_failed")
+            logger.exception("session_guard_flat_event_publish_failed")   

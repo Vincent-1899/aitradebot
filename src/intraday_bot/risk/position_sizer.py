@@ -67,16 +67,6 @@ class SizingResult:
 class PositionSizer:
     """
     Fixed-fractional position sizer with optional confidence scaling.
-
-    Args:
-        risk_fraction:        Fraction of account equity to risk per trade.
-        max_qty_per_trade:    Hard cap on shares/contracts per order.
-        min_qty:              Minimum viable quantity; below this returns 0.
-        max_notional_per_trade: Hard notional cap per order (in base currency).
-        max_atr_stop_multiple: Reject if stop_distance > this × ATR.
-                              Pass ``None`` to disable the ATR guard.
-        min_confidence:       Confidence below which scaling hits its minimum.
-        min_scale:            Minimum quantity scale factor at min_confidence.
     """
 
     def __init__(
@@ -88,11 +78,22 @@ class PositionSizer:
         max_atr_stop_multiple: Optional[float] = _DEFAULT_MAX_ATR_STOP_MULT,
         min_confidence: float = _DEFAULT_MIN_CONFIDENCE,
         min_scale: float = _DEFAULT_MIN_SCALE,
+        max_risk_pct: Optional[float] = None,
+        max_position_pct: Optional[float] = None,
     ) -> None:
+        if max_risk_pct is not None:
+            risk_fraction = max_risk_pct
+
         if not 0 < risk_fraction <= 0.25:
             raise ValueError(
                 f"risk_fraction must be in (0, 0.25]; got {risk_fraction}."
             )
+
+        if max_position_pct is not None and not 0 < max_position_pct <= 1.0:
+            raise ValueError(
+                f"max_position_pct must be in (0, 1.0]; got {max_position_pct}."
+            )
+
         self._risk_fraction = risk_fraction
         self._max_qty = max_qty_per_trade
         self._min_qty = min_qty
@@ -100,12 +101,15 @@ class PositionSizer:
         self._max_atr_mult = max_atr_stop_multiple
         self._min_confidence = min_confidence
         self._min_scale = min_scale
+        self._max_position_pct = max_position_pct
+
         logger.info(
             "position_sizer_created",
             risk_fraction=risk_fraction,
             max_qty=max_qty_per_trade,
             max_notional=max_notional_per_trade,
             max_atr_stop_multiple=max_atr_stop_multiple,
+            max_position_pct=max_position_pct,
         )
 
     def compute(
@@ -119,20 +123,6 @@ class PositionSizer:
     ) -> SizingResult:
         """
         Compute the approved position size.
-
-        Args:
-            equity:             Current account equity (base currency).
-            entry_price:        Estimated entry price.
-            stop_price:         Stop-loss price (strategy hint).
-            confidence:         Signal confidence ∈ [0, 1].
-            atr:                Current ATR value for the instrument.
-                                Used for the stop-distance guard when provided.
-            raw_qty_override:   If set, skip the base sizing calculation and
-                                start from this quantity (still applies all
-                                caps and guards).
-
-        Returns:
-            ``SizingResult``.
         """
         if equity <= 0:
             return self._reject("equity_nonpositive")
@@ -143,7 +133,6 @@ class PositionSizer:
         if stop_distance <= 0:
             return self._reject("stop_distance_zero")
 
-        # ATR guard: stop must not be wider than max_atr_stop_multiple × ATR
         if self._max_atr_mult is not None and atr is not None and atr > 0:
             if stop_distance > self._max_atr_mult * atr:
                 return self._reject(
@@ -158,15 +147,18 @@ class PositionSizer:
         else:
             base_qty = risk_amount / stop_distance
 
-        # Confidence scaling: linear interpolation from min_scale to 1.0
         scale = self._confidence_scale(confidence)
         scaled_qty = base_qty * scale
 
-        # Apply caps
         qty = min(scaled_qty, self._max_qty)
+
         if entry_price > 0:
             notional_cap_qty = self._max_notional / entry_price
             qty = min(qty, notional_cap_qty)
+
+        if self._max_position_pct is not None and entry_price > 0:
+            position_cap_qty = (equity * self._max_position_pct) / entry_price
+            qty = min(qty, position_cap_qty)
 
         if qty < self._min_qty:
             return self._reject(
@@ -194,13 +186,32 @@ class PositionSizer:
             risk_amount=round(risk_amount, 4),
         )
 
+    def size(
+        self,
+        signal_confidence: float,
+        atr: float,
+        price: float,
+        equity: float,
+    ) -> float:
+        if equity <= 0 or price <= 0:
+            return 0.0
+
+        atr = max(0.0, float(atr))
+        stop_distance = atr if atr > 0 else price * 0.01
+        stop_price = max(0.0, price - stop_distance)
+
+        result = self.compute(
+            equity=equity,
+            entry_price=price,
+            stop_price=stop_price,
+            confidence=signal_confidence,
+            atr=atr if atr > 0 else None,
+        )
+        return max(0.0, float(result.qty))
+
     def _confidence_scale(self, confidence: float) -> float:
         """
         Map confidence to a scale factor ∈ [min_scale, 1.0].
-
-        Below ``min_confidence`` → ``min_scale``.
-        At or above 1.0 → 1.0.
-        Linear interpolation between.
         """
         if confidence <= self._min_confidence:
             return self._min_scale

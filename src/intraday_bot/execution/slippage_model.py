@@ -32,7 +32,6 @@ Default: Interactive Brokers tiered approximation ($0.005/share, min $1.00).
 from __future__ import annotations
 
 import math
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Optional
 
@@ -72,10 +71,37 @@ class SlippageEstimate:
 # ---------------------------------------------------------------------------
 
 
-class SlippageModel(ABC):
-    """Abstract slippage model interface."""
+class SlippageModel:
+    """Simple slippage model used by unit tests and basic simulations."""
 
-    @abstractmethod
+    def __init__(
+        self,
+        base_bps: float = 0.0,
+        impact_coeff: float = 15.0,
+        spread_scale: float = 50.0,
+    ) -> None:
+        self.base_bps = max(0.0, float(base_bps))
+        self._impact_coeff = max(0.0, float(impact_coeff))
+        self._spread_scale = max(0.0, float(spread_scale))
+
+    def estimate_bps(
+        self,
+        qty: float,
+        adv: float,
+        spread: float,
+    ) -> float:
+        qty = max(0.0, float(qty))
+        adv = max(0.0, float(adv))
+        spread = max(0.0, float(spread))
+
+        spread_bps = self._spread_scale * spread
+        impact_bps = (
+            0.0
+            if qty <= 0.0 or adv <= 0.0
+            else self._impact_coeff * math.sqrt(qty / adv)
+        )
+        return max(0.0, self.base_bps + spread_bps + impact_bps)
+
     def estimate(
         self,
         entry_price: float,
@@ -86,22 +112,20 @@ class SlippageModel(ABC):
         adv: Optional[float] = None,
         daily_vol: Optional[float] = None,
     ) -> SlippageEstimate:
-        """
-        Estimate slippage for an order.
-
-        Args:
-            entry_price: Mid or last price at order submission time.
-            qty:         Order size in shares/contracts.
-            side:        ``Side.LONG`` (buy) or ``Side.SHORT`` (sell).
-            spread:      Bid-ask spread in price units.  Optional.
-            atr:         Current ATR.  Used as spread proxy if spread is None.
-            adv:         Average daily volume.  Required by impact models.
-            daily_vol:   Daily return standard deviation.
-
-        Returns:
-            ``SlippageEstimate``.
-        """
-        ...
+        bps = self.estimate_bps(
+            qty=qty,
+            adv=0.0 if adv is None else adv,
+            spread=0.0 if spread is None else spread,
+        )
+        slippage_amount = entry_price * bps / 10_000.0 if entry_price > 0 else 0.0
+        adjusted = self._adjust_price(entry_price, slippage_amount, side)
+        return SlippageEstimate(
+            raw_price=entry_price,
+            slippage_amount=slippage_amount,
+            adjusted_price=adjusted,
+            slippage_bps=round(bps, 4),
+            model_name="SlippageModel",
+        )
 
     @staticmethod
     def _adjust_price(

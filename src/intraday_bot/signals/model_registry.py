@@ -59,6 +59,8 @@ class ModelRegistry:
     def __init__(self, auto_load: bool = False) -> None:
         self._auto_load = auto_load
         self._models: dict[str, BaseSignalModel] = {}
+        self._strategy_models: dict[tuple[str, object], object] = {}
+        self._strategy_versions: dict[tuple[str, object], str] = {}
         self._lock = threading.RLock()
         logger.info("model_registry_created", auto_load=auto_load)
 
@@ -66,48 +68,51 @@ class ModelRegistry:
     # Registration
     # ------------------------------------------------------------------
 
-    def register(
-        self,
-        metadata: ModelMetadata,
-        model: BaseSignalModel,
-    ) -> None:
+    def register(self, *args, **kwargs) -> None:
         """
-        Register a model instance with its metadata.
-
-        Args:
-            metadata: ``ModelMetadata`` descriptor.
-            model:    Concrete ``BaseSignalModel`` instance (not yet loaded).
-
-        Raises:
-            ValueError: If ``model.model_id != metadata.model_id``.
+        Register either:
+        - an artifact-backed model via register(metadata, model), or
+        - a simple strategy model via register(strategy_id, regime, model, version)
+          or keyword equivalents.
         """
-        if model.model_id != metadata.model_id:
-            raise ValueError(
-                f"model.model_id='{model.model_id}' does not match "
-                f"metadata.model_id='{metadata.model_id}'."
-            )
-
-        with self._lock:
-            if metadata.model_id in self._models:
-                logger.warning(
-                    "model_registry_overwriting_existing_model",
-                    model_id=metadata.model_id,
+        if args and isinstance(args[0], ModelMetadata):
+            if len(args) != 2 or kwargs:
+                raise TypeError(
+                    "register(metadata, model) does not accept extra arguments."
                 )
-            self._models[metadata.model_id] = model
-            logger.info(
-                "model_registered",
-                model_id=metadata.model_id,
-                backend=metadata.backend.value,
-                version=metadata.version,
-                artifact_path=metadata.artifact_path,
-            )
-            # Capture a direct reference while still under the lock so that
-            # a concurrent swap() cannot replace the dict entry between
-            # registration and auto_load.
-            model_ref = model if self._auto_load and metadata.active else None
+            metadata = args[0]
+            model = args[1]
+            self._register_artifact_model(metadata, model)
+            return
 
-        if model_ref is not None:
-            self._load_model(model_ref)
+        if kwargs:
+            try:
+                strategy_id = kwargs["strategy_id"]
+                regime = kwargs["regime"]
+                model = kwargs["model"]
+                version = kwargs["version"]
+            except KeyError as exc:
+                raise TypeError(
+                    "register() requires strategy_id, regime, model, and version."
+                ) from exc
+        else:
+            if len(args) != 4:
+               raise TypeError(
+                    "register() expects either (metadata, model) or "
+                    "(strategy_id, regime, model, version)."
+                )
+            strategy_id, regime, model, version = args
+
+        key = (str(strategy_id), regime)
+        with self._lock:
+            self._strategy_models[key] = model
+            self._strategy_versions[key] = str(version)
+            logger.info(
+                "model_registry_strategy_registered",
+                strategy_id=str(strategy_id),
+                regime=str(regime),
+                version=str(version),
+            )
 
     # ------------------------------------------------------------------
     # Loading — internal helper takes a direct model reference
@@ -246,6 +251,45 @@ class ModelRegistry:
         """
         with self._lock:
             return self._models.get(model_id)
+
+    def _register_artifact_model(
+        self,
+        metadata: ModelMetadata,
+        model: BaseSignalModel,
+    ) -> None:
+        if model.model_id != metadata.model_id:
+            raise ValueError(
+                f"model.model_id='{model.model_id}' does not match "
+                f"metadata.model_id='{metadata.model_id}'."
+            )
+
+        with self._lock:
+            if metadata.model_id in self._models:
+                logger.warning(
+                    "model_registry_overwriting_existing_model",
+                    model_id=metadata.model_id,
+                )
+            self._models[metadata.model_id] = model
+            logger.info(
+                "model_registered",
+                model_id=metadata.model_id,
+                backend=metadata.backend.value,
+                version=metadata.version,
+                artifact_path=metadata.artifact_path,
+            )
+            model_ref = model if self._auto_load and metadata.active else None
+
+        if model_ref is not None:
+            self._load_model(model_ref)
+
+
+    def get_model(self, strategy_id: str, regime) -> object | None:
+        with self._lock:
+            return self._strategy_models.get((str(strategy_id), regime))
+
+    def list_strategies(self) -> list[str]:
+        with self._lock:
+            return sorted({strategy_id for strategy_id, _ in self._strategy_models})
 
     def get_active_models(
         self,
